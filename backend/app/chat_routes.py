@@ -1,5 +1,6 @@
-
+ 
 import time
+import re
 from collections import defaultdict, deque
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -11,7 +12,6 @@ from app.database import get_db
 from app.chat_model import ChatMessage
 from app.dependencies import get_current_user
 from app.models import User
-from app.ai_service import generate_ai_response
 from app.websocket_manager import manager
 
 
@@ -20,9 +20,15 @@ router = APIRouter(
     tags=["Fan Chat"]
 )
 
-# In-memory rate limiter: maximum 5 messages in 10 seconds.
+# Maximum 5 messages in 10 seconds.
 user_message_times = defaultdict(deque)
 
+# Basic local moderation.
+BLOCKED_PATTERNS = [
+    r"\b(kill yourself|i will kill you)\b",
+    r"\b(death threat|rape threat)\b",
+    r"\b(go die|hope you die)\b",
+]
 
 class ChatRequest(BaseModel):
     text: str = Field(min_length=1, max_length=500)
@@ -45,43 +51,23 @@ def check_rate_limit(user_id: int):
 
 
 def moderate_message(message: str) -> bool:
-    prompt = f"""
-    You are a cricket fan chat moderator.
-
-    Decide whether this message is safe for a public cricket chat.
-
-    Reject messages containing:
-    - Hate speech or discriminatory abuse
-    - Threats or encouragement of violence
-    - Harassment or targeted abuse
-    - Sexual or seriously inappropriate content
-
-    Return exactly one word:
-    SAFE or UNSAFE
-
-    Message:
-    {message}
+    """
+    Local moderation.
+    No external AI API calls.
     """
 
-    try:
-        result = generate_ai_response(prompt).strip().upper()
+    normalized = message.lower()
 
-        if result == "SAFE":
-            return True
-
-        if result == "UNSAFE":
+    # Block common abusive patterns.
+    for pattern in BLOCKED_PATTERNS:
+        if re.search(pattern, normalized):
             return False
 
-        # Fail closed if the AI response is unclear.
-        raise RuntimeError("Unclear moderation response")
+    # Reject messages containing suspicious repeated characters.
+    if len(set(normalized)) == 1 and len(normalized) > 20:
+        return False
 
-    except Exception as error:
-        print("AI moderation error:", error)
-
-        raise HTTPException(
-            status_code=503,
-            detail="Message moderation is temporarily unavailable. Please try again."
-        )
+    return True
 
 
 @router.post("")
@@ -98,19 +84,15 @@ async def send_chat_message(
             detail="Message cannot be empty."
         )
 
-    # Check rate limit.
     check_rate_limit(current_user.id)
 
-    # AI moderation.
-    is_safe = moderate_message(message_text)
-
-    if not is_safe:
+    # Local moderation: no Gemini request.
+    if not moderate_message(message_text):
         raise HTTPException(
             status_code=422,
-            detail="Message rejected by AI moderation."
+            detail="Message rejected by chat moderation."
         )
 
-    # Save approved message.
     chat_message = ChatMessage(
         user_id=current_user.id,
         match_id="demo",
@@ -129,10 +111,10 @@ async def send_chat_message(
 
         raise HTTPException(
             status_code=500,
-            detail="Unable to save chat message. Please try again."
+            detail="Unable to save chat message."
         )
 
-    # Broadcast only after successful database storage.
+    # Broadcast after successful database storage.
     try:
         await manager.broadcast(
             "demo",
@@ -146,8 +128,6 @@ async def send_chat_message(
         )
 
     except Exception as error:
-        # The message is already saved, so do not report
-        # that the database operation failed.
         print("Chat broadcast error:", error)
 
     return {
