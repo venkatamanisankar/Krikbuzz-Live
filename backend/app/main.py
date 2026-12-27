@@ -1,9 +1,17 @@
-
+ 
 import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
+from app.database import Base, engine
+
+# Import all models so SQLAlchemy registers their tables
+from app.models import User
+from app.ball_model import Ball
+from app.prediction_model import Prediction
+from app.chat_model import ChatMessage
 
 from app.prediction_routes import router as prediction_router
 from app.auth_routes import router as auth_router
@@ -19,10 +27,18 @@ from app.admin_routes import router as admin_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+
+    # Create missing database tables before starting the simulator
+    Base.metadata.create_all(bind=engine)
+
+    print("Database tables checked and initialized successfully.")
+
+    # Start the live cricket simulator only after database initialization
     simulator_task = asyncio.create_task(simulate_balls())
 
     yield
 
+    # Stop simulator during application shutdown
     simulator_task.cancel()
 
     try:
@@ -38,9 +54,12 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=[
+        "http://localhost:5173"
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
