@@ -58,7 +58,8 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        "http://localhost:5173"
+        "http://localhost:5173",
+        "https://krikbuzz-live-omega-blond.vercel.app"
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -85,3 +86,5 @@ async def health_check():
 @app.get("/")
 async def root():
     return {"message": "Welcome to Krikbuzz Live"}
+
+
